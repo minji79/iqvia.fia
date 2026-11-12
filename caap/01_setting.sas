@@ -117,6 +117,7 @@ write_dta(df, out_file, version = 15)
 data input.rx25sep_v00; set biosim.RxFact2025_clean; run;
 
 * from 2017-2024;
+data input.rx17_v00; set disc.RxFact_2018_2024_ili; if year=2017; run;
 data input.rx18_v00; set disc.RxFact_2018_2024_ili; if year=2018; run;
 data input.rx19_v00; set disc.RxFact_2018_2024_ili; if year=2019; run;
 data input.rx20_v00; set disc.RxFact_2018_2024_ili; if year=2020; run;
@@ -125,7 +126,7 @@ data input.rx22_v00; set disc.RxFact_2018_2024_ili; if year=2022; run;
 data input.rx23_v00; set disc.RxFact_2018_2024_ili; if year=2023; run;
 data input.rx24_v00; set disc.RxFact_2018_2024_ili; if year=2024; run;
 
-data input.rx17_v00; set disc.RxFact_2018_2024_ili; if year=2017; run;
+
 
 
 /*============================================================*
@@ -136,14 +137,13 @@ proc contents data=biosim.patient; run;
 %macro yearly(data=, refer=);
 proc sql;
 	create table &data as
- 	select distinct a.*, b.patient_birth_year, b.patient_gender, b.patient_state, b.patient_zip3
+ 	select distinct a.*, b.patient_birth_year, b.patient_gender, b.patient_state
 	from &refer as a
- 	left join input.patient_clean as b
-  	on a.patient_id = b.patient_id and a.year = b.year;
+ 	left join biosim.patient as b
+  	on a.patient_id = b.patient_id;
 quit;
 
 %mend yearly;
-%yearly(data=input.rx17_v01, refer=input.rx17_v00);
 %yearly(data=input.rx18_v01, refer=input.rx18_v00);
 %yearly(data=input.rx19_v01, refer=input.rx19_v00);
 %yearly(data=input.rx20_v01, refer=input.rx20_v00);
@@ -153,20 +153,31 @@ quit;
 %yearly(data=input.rx24_v01, refer=input.rx24_v00); 
 %yearly(data=input.rx25sep_v01, refer=input.rx25sep_v00); 
 
-data input.patient; 
-	set input.patient;
+%yearly(data=input.rx17_v01, refer=input.rx17_v00); /* did */
 
-	if not missing(patient_zip3) then do;
 
-		/* remove trailing ".0" if present*/
-		if substr(patient_zip3, length(patient_zip3)-1) = '.0' then patient_zip3 = substr(patient_zip3, 1, length(patient_zip3)-2); 
-	
-		/* pad with leading zeros to ensure 3 digits */	
-		if length(strip(patient_zip3)) < 3 then patient_zip3 = put(input(patient_zip3, 3.), z3.);
-	end;
+/* age = age_at_claim */
 
-run; /* 46663793 obs */
 
+
+
+
+
+* remove the duplication;
+%macro yearly(data=, dup=, refer=);
+proc sort data=&refer; by patient_id claim_id; run;
+data &dup; set &refer; by patient_id claim_id; if first.claim_id = 0 or first.patient_id = 0; run;
+data &data; merge &refer (in=a) &dup (in=b); by patient_id claim_id; if a and not b; run;
+
+%mend yearly;
+%yearly(data=input.rx17_v02, dup=rx17_dup, refer=input.rx17_v01);
+%yearly(data=input.rx18_v02, dup=rx18_dup, refer=input.rx18_v01);
+%yearly(data=input.rx19_v02, dup=rx19_dup, refer=input.rx19_v01);
+%yearly(data=input.rx20_v02, dup=rx20_dup, refer=input.rx20_v01);
+%yearly(data=input.rx21_v02, dup=rx21_dup, refer=input.rx21_v01);
+%yearly(data=input.rx22_v02, dup=rx22_dup, refer=input.rx22_v01);
+%yearly(data=input.rx23_v02, dup=rx23_dup, refer=input.rx23_v01);
+%yearly(data=input.rx24_v02, dup=rx24_dup, refer=input.rx24_v01);     /* 235,586,076 */
 
 /*============================================================*
  | 2. merge with product file
