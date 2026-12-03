@@ -309,7 +309,5 @@ legacy_stable_1725
 
 data input.caap1725_long_v00; set input.caap17_long_v01 input.caap18_long_v01 input.caap19_long_v01 input.caap20_long_v01 input.caap21_long_v01 input.caap22_long_v01 input.caap23_long_v01 input.caap24_long_v01 input.caap25_long_v01; run;
 
-proc print data=input.caap_long_v00 (obs=10); var patient_id svc_dt plan_type market2 encnt_outcm_cd; run;
-
 
 
