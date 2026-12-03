@@ -233,10 +233,6 @@ legacy_stable_1725
  |  Marge with files:
  *==========================================================================================================================*/
 
-
-
-
-
 /* remove variables */
 %macro yearly(data=, refer=);
 data &data; set &refer; drop
@@ -309,5 +305,15 @@ legacy_stable_1725
 
 data input.caap1725_long_v00; set input.caap17_long_v01 input.caap18_long_v01 input.caap19_long_v01 input.caap20_long_v01 input.caap21_long_v01 input.caap22_long_v01 input.caap23_long_v01 input.caap24_long_v01 input.caap25_long_v01; run;
 
-
+ There were 5609073 observations read from the data set INPUT.CAAP17_LONG_V01.
+NOTE: There were 5495834 observations read from the data set INPUT.CAAP18_LONG_V01.
+NOTE: There were 5286151 observations read from the data set INPUT.CAAP19_LONG_V01.
+NOTE: There were 5163504 observations read from the data set INPUT.CAAP20_LONG_V01.
+NOTE: There were 4892768 observations read from the data set INPUT.CAAP21_LONG_V01.
+NOTE: There were 5083775 observations read from the data set INPUT.CAAP22_LONG_V01.
+NOTE: There were 6166603 observations read from the data set INPUT.CAAP23_LONG_V01.
+NOTE: There were 6625054 observations read from the data set INPUT.CAAP24_LONG_V01.
+NOTE: There were 6097216 observations read from the data set INPUT.CAAP25_LONG_V01.
+NOTE: The data set INPUT.CAAP1725_LONG_V00 has 50419978 observations and 143 variables.
+NOTE: DATA statement used (Total process time):
 
