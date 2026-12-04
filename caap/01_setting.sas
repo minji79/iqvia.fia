@@ -9,6 +9,9 @@ cd /dcs07/hpm/data/iqvia_fia/codex_levy/rxfact_data_pipeline/copay_accumulator_m
 caap_long_updated.sas7bvew
 plan_pt_yr.sas7bvew
 
+/* session 정리 */
+;*';*";*/;quit;run;
+%mend;
 
 
 /* run sas */
