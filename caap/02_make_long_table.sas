@@ -16,6 +16,7 @@ market2
 market_class
 market_class2
 market_class_full
+market_class_adj /* made */
 usc4
 usc_3
 usc_5
