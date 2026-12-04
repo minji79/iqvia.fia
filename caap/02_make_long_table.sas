@@ -45,6 +45,10 @@ rj
 rjct_cd
 rv
 
+encnt_outcm_cd
+final_status
+rjct_cd
+
 * ban;
 ban
 original_ban
@@ -54,11 +58,11 @@ original_enact_date
 * timing;
 svc_dt
 year
-calendar_event_quarter /* ??? */
-calendar_quarter
 days_supply_cnt
 days_to_adjudct_cnt
 dspnsd_qty
+calendar_event_quarter /* ??? */
+calendar_quarter
 eff_date
 enact_date
 observed_study_years
@@ -115,6 +119,7 @@ supply_28_30
 valid_supply
 volume_30d
 
+
 * coupon use;
 assistance_type    /* ??? what is "no_flagged_coupon_route" */
 coupon
@@ -145,7 +150,7 @@ pri_payer_pay_amt
 sec_payer_pay_amt
 std_copay_amt
 total_cost
-total_cost_complete /* ??? */
+total_cost_complete /* only PAID & null instead of 0 */
 
 * claim characters (refills, ..);
 auth_rfll_nbr
