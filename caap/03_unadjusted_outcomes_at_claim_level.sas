@@ -17,20 +17,18 @@ outcome:
 (10) Annual total drug spending per patient 은 sum of "total_cost_complete" for given year at patient level이야.
 
 proc print data=input.caap1725_long_v00 (obs=20); 
-where patient_state ='NJ';
+where coupon=1;
 var
-patient_id
-svc_dt
-patient_state
-year
-ban
-original_ban
-original_eff_date
-original_enact_date
-eff_date
-enact_date
-policy_first_full_year
-policy_status
+encnt_outcm_cd
+final_status
+assistance_type    /* ??? what is "no_flagged_coupon_route" */
+coupon
+coupon1
+coupon2
+coupon_primary_amt
+coupon_secondary_amt
+coupon_public_route 
+dual_coupon_routes 
 
 ; run;
 
@@ -93,6 +91,12 @@ data input.caap1725_long_v00;
 run;
 
 data input.caap1725_long_v00; set input.caap1725_long_v00; if missing(ban) then ban=0; run;
+
+coupon_use
+data input.caap1725_long_v00(compress=yes); set input.caap1725_long_v00; 
+	if coupon=1 and encnt_outcm_cd in ('PD','RV') then coupon_use=1; 
+	else coupon_use=0;
+run;
 
 */
 
