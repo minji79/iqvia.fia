@@ -12,7 +12,7 @@
 data input.t2_claim;
   set &indata(keep=patient_id usc4 svc_dt ban eff_date policy_first_full_year
                    rj rv encnt_outcm_cd oop_bf_coupon final_opc_amt
-                   total_cost_complete molecule_name);
+                   total_cost_complete molecule_name coupon_use offset);
   where not missing(svc_dt) and not missing(usc4);
   length grp $5;
   yr = year(svc_dt);
@@ -33,6 +33,7 @@ data input.t2_claim;
   if paid then do;
     oop_bf_paid = oop_bf_coupon;
     opc_paid    = final_opc_amt;
+	offset_paid = coalesce(offset, 0);     /* NEW: 0 if no coupon offset */
   end;
 run;
 
@@ -86,24 +87,22 @@ proc freq data=input.t2_unit; tables grp; run;   /* 그룹별 단위 수 (N) */
 /*****************************
 	3단계: 각 table 2 의 값 계산하는 macro
 ******************************/
-%macro t2(data=, var=);
+%macro t2(data=, var=, base=t2_raw);
 
   /* 1) mean (SD) and median (IQR) per group */
   proc means data=&data noprint nway;
     class grp;
     var &var;
-    output out=_s mean=m median=med q1=q1 q3=q3;
+    output out=_s mean=m std=s median=med q1=q1 q3=q3;
   run;
 
-  proc transpose data=_s out=_m(drop=_name_)   prefix=m_;   id grp; var m;   run;
-  proc transpose data=_s out=_sd(drop=_name_) prefix=s_;    id grp; var s; run;
-  
-  proc transpose data=_s out=_md(drop=_name_)  prefix=med_; id grp; var med; run;
-  proc transpose data=_s out=_q1(drop=_name_)  prefix=q1_;  id grp; var q1;  run;
-  proc transpose data=_s out=_q3(drop=_name_)  prefix=q3_;  id grp; var q3;  run;
+  proc transpose data=_s out=_m(drop=_name_)  prefix=m_;   id grp; var m;   run;
+  proc transpose data=_s out=_sd(drop=_name_) prefix=s_;   id grp; var s;   run;
+  proc transpose data=_s out=_md(drop=_name_) prefix=med_; id grp; var med; run;
+  proc transpose data=_s out=_q1(drop=_name_) prefix=q1_;  id grp; var q1;  run;
+  proc transpose data=_s out=_q3(drop=_name_) prefix=q3_;  id grp; var q3;  run;
 
-
-  /* 2) ever adopter: Post - Pre, patient cluster */
+  /* 2) ever adopters: Post - Pre, SE clustered by patient */
   ods select ParameterEstimates;
   proc surveyreg data=&data(where=(grp in ('Pre','Post')));
     cluster patient_id;
@@ -112,17 +111,17 @@ proc freq data=input.t2_unit; tables grp; run;   /* 그룹별 단위 수 (N) */
   run;
   ods select all;
 
-  /* 3) in one row */
+  /* 3) one row */
   data _row;
     length var $32;
-    merge _m _s _md _q1 _q3
+    merge _m _sd _md _q1 _q3
           _pe(where=(upcase(Parameter) = 'POST')
               keep=Parameter Estimate LowerCL UpperCL Probt);
     var = "&var";
     drop Parameter;
   run;
 
-  proc append base=t2_raw data=_row force;
+  proc append base=&base data=_row force;
   run;
 
 %mend t2;
@@ -183,6 +182,99 @@ data input.table2;
 run;
 
 proc print data=input.table2 noobs label;
+  label outcome   = "Outcome"
+        never     = "Never adopters"
+        pre_ever  = "Pre-policy (ever adopters)"
+        post_ever = "Post-policy (ever adopters)"
+        diff      = "Differential change (95% CI)"
+        pval      = "p-value (unadjusted)";
+run;
+
+
+
+/*==========================================================================================================================*
+ |  3. outcome: coupon use (separate table)
+ *==========================================================================================================================*/
+
+/*****************************
+  Step 1: analysis datasets
+******************************/
+proc sql;
+  /* patient - usc4 - year */
+  create table input.t3_unit as
+  select patient_id, usc4, yr, grp,
+         (grp = 'Post')                                as post,
+         100 * max(coupon_use)                         as any_cp,           /* (1) */
+         100 * mean(case when paid = 1 then coupon_use end)
+                                                       as pct_cp_claims,    /* (2) */
+         mean(offset_paid)                             as offset_per_claim  /* (4) */
+  from input.t2_claim
+  group by patient_id, usc4, yr, grp
+  order by patient_id, usc4, yr;
+
+  /* patient - year */
+  create table input.t3_ptyr as
+  select patient_id, yr, grp,
+         (grp = 'Post')                as post,
+         case when max(coupon_use) = 1 then sum(coupon_use) end
+                                       as n_cp_claims,                      /* (3) coupon users only */
+         coalesce(sum(offset_paid), 0) as offset_annual                     /* (5) */
+  from input.t2_claim
+  group by patient_id, yr, grp
+  order by patient_id, yr;
+quit;
+
+/*****************************
+  Step 2: compute rows
+******************************/
+proc datasets lib=work nolist;
+  delete t3_raw;
+quit;
+
+%t2(data=input.t3_unit, var=any_cp,           base=t3_raw);   /* (1) */
+%t2(data=input.t3_unit, var=pct_cp_claims,    base=t3_raw);   /* (2) */
+%t2(data=input.t3_ptyr, var=n_cp_claims,      base=t3_raw);   /* (3) */
+%t2(data=input.t3_unit, var=offset_per_claim, base=t3_raw);   /* (4) */
+%t2(data=input.t3_ptyr, var=offset_annual,    base=t3_raw);   /* (5) */
+
+proc print data=t3_raw noobs; run;
+
+/*****************************
+  Step 3: format the table
+******************************/
+data input.table3;
+  set t3_raw;
+  length outcome $80 never pre_ever post_ever $30 diff $45 pval $10;
+
+  select (var);
+    when ('any_cp')           outcome = 'Patients using any coupon, %';
+    when ('pct_cp_claims')    outcome = 'Claims using any coupon, %';
+    when ('n_cp_claims')      outcome = 'Number of claims using any coupon among coupon users, mean (SD)';
+    when ('offset_per_claim') outcome = 'Coupon offset value per claim, $, mean (SD)';
+    when ('offset_annual')    outcome = 'Coupon offset value per patient, $, mean (SD)';
+    otherwise                 outcome = var;
+  end;
+
+  /* % rows: % only; other rows: mean (SD) */
+  if var in ('any_cp', 'pct_cp_claims') then do;
+    never     = put(m_Never, 8.1);
+    pre_ever  = put(m_Pre,   8.1);
+    post_ever = put(m_Post,  8.1);
+  end;
+  else do;
+    never     = catx(' ', put(m_Never, comma12.2), cats('(', put(s_Never, comma12.2), ')'));
+    pre_ever  = catx(' ', put(m_Pre,   comma12.2), cats('(', put(s_Pre,   comma12.2), ')'));
+    post_ever = catx(' ', put(m_Post,  comma12.2), cats('(', put(s_Post,  comma12.2), ')'));
+  end;
+
+  diff = catx(' ', put(Estimate, comma10.2),
+              cats('(', put(LowerCL, comma10.2), ', ', put(UpperCL, comma10.2), ')'));
+  pval = put(Probt, pvalue6.4);
+
+  keep outcome never pre_ever post_ever diff pval;
+run;
+
+proc print data=input.table3 noobs label;
   label outcome   = "Outcome"
         never     = "Never adopters"
         pre_ever  = "Pre-policy (ever adopters)"
