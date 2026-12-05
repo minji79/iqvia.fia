@@ -4,32 +4,26 @@
   and spending outcomes by state ban adoption in the pre- and post-adoption
   periods
 
-  Sample  : same as Table 2
-            Never = claims with ban = 0 (all years)
+  Sample  : Never = claims with ban = 0 (all years)
             Pre   = ban = 1, svc_dt <  eff_date, year in pffy - 2, -1
             Post  = ban = 1, svc_dt >= eff_date, year in pffy + 0, +1
             (pffy = policy_first_full_year)
   Total   : Never + Pre + Post
   Diff    : Post - Pre among ever adopters
             - mean / % rows : linear regression, SE clustered by patient_id
-                              (PROC SURVEYREG), 95% CI
             - median row    : Post median - Pre median, Wilcoxon rank-sum p
             - N rows        : no test
 *****************************************************************************/
-proc print data=input.plan_pt_yr (obs=20); run;
-
-
-
-
-%let indata = input.caap1725_long_v00;   /* analysis dataset */
 
 /*============================================================================
   STEP 1. Claim level: assign group (Never / Pre / Post)
 ============================================================================*/
+%let indata = input.caap1725_long_v00;   /* analysis dataset */
+
 data input.t1_claim;
   set &indata(keep=patient_id usc4 svc_dt ban eff_date policy_first_full_year
                    patient_state patient_age patient_gender plan_type market
-                   total_cost_complete);
+                   total_cost_complete coupon_use);
   where not missing(svc_dt) and not missing(usc4);
   length grp $5 statecode $2;
   yr = year(svc_dt);
@@ -57,10 +51,9 @@ run;
 
 
 /*============================================================================
-  STEP 2. Patient-year dataset (patient-year characteristics)
+  STEP 2. Patient-level dataset (one row per patient per column, Total incl.)
 ============================================================================*/
-/* 2-1. 나이, 성별: 환자 x 열, 그리고 Total(환자 단위) */
-
+/* 2-1. Age and sex */
 proc sql;
   create table _pt_demo as
   select patient_id, grp,
@@ -75,7 +68,7 @@ proc sql;
   from input.t1_claim
   group by patient_id;
 
-/* 2-2. plan_type */
+/* 2-2. Plan type with the most claims */
   create table _pt_plan as
   select patient_id, grp, plan_type, count(*) as n
   from input.t1_claim
@@ -97,7 +90,7 @@ data _pt_plan;
   keep patient_id grp plan_type;
 run;
 
-/* 2-3. merge */
+/* 2-3. Merge */
 proc sort data=_pt_demo; by patient_id grp; run;
 
 data input.t1_pt;
@@ -113,24 +106,33 @@ proc freq data=input.t1_pt;
   tables grp grp*plan_type / missing;
 run;
 
+
 /*============================================================================
-  STEP 3. Top 10 USC3 markets (by number of claims in Total) + claim view
+  STEP 3. Top 10 USC3 markets by number of claims (all years, Total column)
+          'Other' is excluded from the ranking
 ============================================================================*/
 proc freq data=input.t1_claim order=freq noprint;
   tables market / out=_mk;
 run;
 
-data _null_;
+/* save the top 10 with their table row numbers (ord 14-23) */
+data input.top10_mk;
   set _mk(where=(not missing(market)
                  and upcase(strip(market)) not in ('OTHER', 'OTHERS'))
           obs=10);
-  call symputx(cats('mk', _n_), market, 'G');
+  rank = _n_;
+  ord  = 13 + rank;
+  length mk_name $60;
+  mk_name = market;
+  call symputx(cats('mk', rank), market, 'G');
+  keep market mk_name rank ord count percent;
 run;
-%put NOTE: top 10 = &mk1 | &mk2 | &mk3 | &mk4 | &mk5 | &mk6 | &mk7 | &mk8 | &mk9 | &mk10;
 
+proc print data=input.top10_mk noobs; run;
+
+/* claim-level indicators (0/100) for the top 10 markets */
 data input.t1_claim_v / view=input.t1_claim_v;
   set input.t1_claim;
-  array mk{10} mk1-mk10;
   mk1  = 100 * (market = "&mk1");
   mk2  = 100 * (market = "&mk2");
   mk3  = 100 * (market = "&mk3");
@@ -141,19 +143,17 @@ data input.t1_claim_v / view=input.t1_claim_v;
   mk8  = 100 * (market = "&mk8");
   mk9  = 100 * (market = "&mk9");
   mk10 = 100 * (market = "&mk10");
-  drop i;
 run;
 
 
 /*============================================================================
   STEP 4. Macros (numbers only; labels are added in STEP 6)
 ============================================================================*/
-
 proc datasets lib=work nolist;
   delete t1_raw;
 quit;
 
-/* 4-0. results */
+/* 4-0. Stack result rows (keeps all variables) */
 %macro addrow;
   %if %sysfunc(exist(t1_raw)) %then %do;
     data t1_raw;
@@ -244,6 +244,7 @@ quit;
   %addrow;
 %mend mrow;
 
+
 /*============================================================================
   STEP 5. Rows
 ============================================================================*/
@@ -261,6 +262,7 @@ quit;
 /* Claim characteristics */
 %cnt(data=input.t1_claim, stat=count(*), ord=12);
 
+/* Top 10 USC3 markets: claims N (% of claims in the column) */
 %mrow(data=input.t1_claim_v, var=mk1,  ord=14, type=pct);
 %mrow(data=input.t1_claim_v, var=mk2,  ord=15, type=pct);
 %mrow(data=input.t1_claim_v, var=mk3,  ord=16, type=pct);
@@ -299,25 +301,32 @@ ods select all;
 
 data _w2;
   set _w;
-  where upcase(Name1) = 'P2_WIL';      /* two-sided p, normal approximation */
-  Probt = nValue1;
+  Probt = Prob2;                 /* two-sided p, normal approximation */
   keep Probt;
 run;
 
 data _row;
   length rtype $4;
   merge _md _q1 _q3 _w2;
-  ord = 24;
+  ord = 25;
   rtype = 'med';
   Estimate = med_Post - med_Pre;
 run;
 
-%addrow;                                       
+%addrow;
+
+/* save results so STEP 5 does not need to be rerun */
+data input.t1_raw;
+  set t1_raw;
+run;
 
 
 /*============================================================================
   STEP 6. Format the table
 ============================================================================*/
+data t1_raw;
+  set input.t1_raw;
+run;
 
 data _hdr;
   length rtype $4;
@@ -334,8 +343,16 @@ data t1_all;
   set t1_raw _hdr;
 run;
 
-proc sort data=t1_all;
+proc sort data=t1_all; by ord; run;
+
+proc sort data=input.top10_mk(keep=ord mk_name) out=_lbl;
   by ord;
+run;
+
+data t1_all;
+  merge t1_all(in=x) _lbl;
+  by ord;
+  if x;
 run;
 
 data input.table1;
@@ -354,18 +371,10 @@ data input.table1;
     when (9)  characteristic = '   Other commercials';
     when (11) characteristic = 'Claim characteristics';
     when (12) characteristic = 'Prescription claims, N';
-    when (13) characteristic = 'Most common USC level 3 therapeutic market, N (%)';
-    when (14) characteristic = "   &mk1";
-    when (15) characteristic = "   &mk2";
-    when (16) characteristic = "   &mk3";
-    when (17) characteristic = "   &mk4";
-    when (18) characteristic = "   &mk5";
-    when (19) characteristic = "   &mk6";
-    when (20) characteristic = "   &mk7";
-    when (21) characteristic = "   &mk8";
-    when (22) characteristic = "   &mk9";
-    when (23) characteristic = "   &mk10";
-    when (24) characteristic = 'Total drug cost per claim, $ median (IQR)';
+    when (13) characteristic = 'Most common USC level 3 therapeutic markets, N (%)';
+    when (14, 15, 16, 17, 18, 19, 20, 21, 22, 23)
+              characteristic = '   ' || strip(mk_name);
+    when (25) characteristic = 'Total drug cost per claim, $ median (IQR)';
     otherwise;
   end;
 
@@ -419,4 +428,125 @@ proc print data=input.table1 noobs label;
         post_ever      = "Post-policy (ever adopters)"
         diff           = "Differential change (95% CI)"
         pval           = "p-value";
+run;
+
+proc export data=input.table1
+  outfile="/dcs07/hpm/data/iqvia_fia/caap/table1.xlsx"
+  dbms=xlsx replace;
+run;
+
+
+
+/*============================================================================
+  Table: Top 5 USC3 markets by patient-level coupon use, 2017 and 2025
+         Columns: Total / Never adopters / Ever adopters
+         Cell   : coupon users N (% of patients with a claim in the market)
+============================================================================*/
+%let mkdata = input.caap1725_long_v00;
+%let min_pt = 1000;     /* exclude markets with fewer Total patients from ranking */
+
+/* 1. Claims in 2017 and 2025; assign group */
+data mk_claim;
+  set &mkdata(keep=patient_id svc_dt usc4 ban market coupon_use
+              where=(not missing(svc_dt) and not missing(usc4)
+                     and not missing(market) and ban in (0, 1)));
+  yr = year(svc_dt);
+  if yr in (2017, 2025);
+  if upcase(strip(market)) in ('OTHER', 'OTHERS') then delete;
+  length grp $5;
+  if ban = 1 then grp = 'Ever';
+  else            grp = 'Never';
+run;
+
+/* 2. Patient x market x year x group: any coupon use (Total included) */
+proc sql;
+  create table mk_pt as
+  select yr, market, grp, patient_id, max(coupon_use) as cp
+  from mk_claim
+  group by yr, market, grp, patient_id
+  union all
+  select yr, market, 'Total' as grp, patient_id, max(coupon_use) as cp
+  from mk_claim
+  group by yr, market, patient_id;
+
+/* 3. Market x year x group: patients, coupon users, % */
+  create table mk_sum as
+  select yr, market, grp,
+         count(*) as n_pt,
+         sum(cp)  as n_cp,
+         100 * calculated n_cp / calculated n_pt as pct format=8.1
+  from mk_pt
+  group by yr, market, grp;
+quit;
+
+/* 4. Top 5 markets per year (ranked by % in Total column) */
+proc sort data=mk_sum(where=(grp = 'Total' and n_pt >= &min_pt)) out=_rank;
+  by yr descending pct;
+run;
+
+data _rank;
+  set _rank;
+  by yr;
+  if first.yr then rank = 0;
+  rank + 1;
+  if rank <= 5;
+  keep yr market rank;
+run;
+
+/* 5. Reshape groups into columns */
+proc sql;
+  create table _w as
+  select r.yr, r.rank, r.market,
+         max(case when s.grp = 'Total' then s.n_cp end) as c_tot,
+         max(case when s.grp = 'Total' then s.n_pt end) as d_tot,
+         max(case when s.grp = 'Total' then s.pct  end) as p_tot,
+         max(case when s.grp = 'Never' then s.n_cp end) as c_nev,
+         max(case when s.grp = 'Never' then s.n_pt end) as d_nev,
+         max(case when s.grp = 'Never' then s.pct  end) as p_nev,
+         max(case when s.grp = 'Ever'  then s.n_cp end) as c_evr,
+         max(case when s.grp = 'Ever'  then s.n_pt end) as d_evr,
+         max(case when s.grp = 'Ever'  then s.pct  end) as p_evr
+  from _rank as r
+  inner join mk_sum as s
+    on r.yr = s.yr and r.market = s.market
+  group by r.yr, r.rank, r.market
+  order by r.yr, r.rank;
+quit;
+
+/* 6. Format the table */
+data input.table_mk;
+  length characteristic $80 total never ever $40;
+  set _w;
+  by yr;
+
+  if first.yr then do;
+    characteristic = catx(' ', 'Top 5 USC level 3 markets by patient coupon use,', yr);
+    total = ''; never = ''; ever = '';
+    output;
+  end;
+
+  characteristic = '   ' || strip(market);
+  total = catx(' ', put(c_tot, comma12.), '/', put(d_tot, comma12.),
+               cats('(', put(p_tot, 8.1), ')'));
+  never = catx(' ', put(c_nev, comma12.), '/', put(d_nev, comma12.),
+               cats('(', put(p_nev, 8.1), ')'));
+  ever  = catx(' ', put(c_evr, comma12.), '/', put(d_evr, comma12.),
+               cats('(', put(p_evr, 8.1), ')'));
+  if missing(c_nev) then never = '';
+  if missing(c_evr) then ever  = '';
+  output;
+
+  keep characteristic total never ever;
+run;
+
+proc print data=input.table_mk noobs label;
+  label characteristic = "USC level 3 market"
+        total          = "Total"
+        never          = "Never adopters"
+        ever           = "Ever adopters";
+run;
+
+proc export data=input.table_mk
+  outfile="/dcs07/hpm/data/iqvia_fia/caap/table_mk.xlsx"
+  dbms=xlsx replace;
 run;
